@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VWAP Market Scan</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-dark bg-primary">
+    <div class="container-fluid">
+      <a class="navbar-brand" href="/">Equity Signals</a>
+      <a class="nav-link text-white me-auto ms-3" href="/rsi-scan">RSI Scan</a>
+      <button id="scanButton" class="btn btn-light" type="button">VWAP Scan</button>
+    </div>
+  </nav>
+  <main class="container-fluid py-4">
+    <h1 class="h4">Stocks near VWAP</h1>
+    <p class="text-muted">
+      Scans all symbols in stocks.txt within {{ distance_percent }}% above or below VWAP.
+      VWAP = cumulative ((high + low + close) / 3 &times; volume) / cumulative volume,
+      reset each IST trading session using 5-minute candles.
+      Price is the latest returned candle close, not a live quote; the current candle may still be forming.
+      Uses each stock's latest available session in the last {{ lookback_days }} days, including previous sessions when today's data is unavailable.
+      Check the candle time before using results. Sorted nearest to VWAP first.
+    </p>
+    <div id="scanStatus" class="mb-3" role="status" aria-live="polite">Ready</div>
+    <div class="table-responsive bg-white">
+      <table class="table table-striped table-hover align-middle">
+        <thead class="table-dark">
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Stock</th>
+            <th scope="col" class="text-end">Latest candle close</th>
+            <th scope="col" class="text-end">VWAP</th>
+            <th scope="col" class="text-end">Price - VWAP</th>
+            <th scope="col" class="text-end">Distance %</th>
+            <th scope="col">Candle time (IST)</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+    </div>
+    <div id="scanErrors" class="text-danger small mt-3" role="alert"></div>
+  </main>
+  <script>
+    const scanButton = document.getElementById('scanButton');
+    const scanStatus = document.getElementById('scanStatus');
+    const scanErrors = document.getElementById('scanErrors');
+    const resultsBody = document.getElementById('resultsBody');
+    const numberFormat = new Intl.NumberFormat('en-IN', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2
+    });
+
+    function addCell(row, value, numeric = false) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      if (numeric) cell.className = 'text-end';
+      row.appendChild(cell);
+      return cell;
+    }
+
+    async function runScan() {
+      scanButton.disabled = true;
+      scanStatus.textContent = 'Scanning all stocks...';
+      scanErrors.textContent = '';
+      resultsBody.replaceChildren();
+      try {
+        const response = await fetch('/api/vwap-scan', { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Scan request failed');
+        for (const [index, item] of data.rows.entries()) {
+          const row = document.createElement('tr');
+          addCell(row, index + 1);
+          addCell(row, item.symbol);
+          for (const key of ['current_price', 'vwap', 'distance']) {
+            addCell(row, numberFormat.format(item[key]), true);
+          }
+          addCell(row, numberFormat.format(item.distance_percent) + '%', true);
+          addCell(row, item.candle_time);
+          resultsBody.appendChild(row);
+        }
+        if (!data.rows.length) {
+          const row = document.createElement('tr');
+          addCell(row, 'No stocks within {{ distance_percent }}% of VWAP.').colSpan = 7;
+          resultsBody.appendChild(row);
+        }
+        scanStatus.textContent = data.total_matches + ' matches / ' + data.total_scanned +
+          ' stocks checked | ' + data.errors.length + ' errors | Last scan: ' + data.scan_time;
+        scanErrors.textContent = data.errors.join(' | ');
+      } catch (error) {
+        scanStatus.textContent = 'Scan failed';
+        scanErrors.textContent = error.message;
+      } finally {
+        scanButton.disabled = false;
+      }
+    }
+
+    scanButton.addEventListener('click', runScan);
+    runScan();
+  </script>
+</body>
+</html>

@@ -17,6 +17,10 @@
   <nav class="navbar navbar-expand-lg navbar-dark bg-primary fixed-top">
     <div class="container-fluid">
       <a class="navbar-brand" href="#">Equity Signals</a>
+      <a class="nav-link text-white ms-3" href="/rsi-scan">RSI Scan</a>
+      <a class="nav-link text-white ms-3" href="/vwap-scan">VWAP Scan</a>
+      <a class="nav-link text-white ms-3" href="{{ url_for('nifty500_scan.scan_page') }}">Nifty 500 Scan</a>
+      <a class="nav-link text-white ms-3" href="{{ url_for('nifty500.page') }}">Nifty 500</a>
       <div class="ms-auto text-white small d-flex flex-column flex-sm-row align-items-end align-items-sm-center gap-1 gap-sm-3">
         <div>Live | <span id="statusBadge" class="badge bg-light text-dark">Stopped</span></div>
         <time id="currentTime" aria-label="Current time in IST"></time>
@@ -48,6 +52,7 @@
                   <option value="None">Trend</option>
                   <option value="103">(10,3)</option>
                   <option value="73">(7,3)</option>
+                  <option value="12">(1,2)</option>
                 </select>
               </div>
               <div class="col-12 col-sm-8 col-md-6 d-flex gap-2">
