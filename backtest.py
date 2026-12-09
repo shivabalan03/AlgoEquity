@@ -211,7 +211,7 @@ def load_signal_frame(path):
 	return signals.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
 
 
-def build_order_frame(signals, quantity=1, entry_time=dt.time(9, 15), exit_time=dt.time(15, 10), symbol=""):
+def build_order_frame(signals, quantity=1, symbol=""):
 	if quantity <= 0:
 		raise ValueError("quantity must be greater than zero")
 
@@ -222,103 +222,49 @@ def build_order_frame(signals, quantity=1, entry_time=dt.time(9, 15), exit_time=
 	]
 	orders = []
 	order_number = 0
+	position = 0
+	position_entry_price = None
+	previous_signal = None
+	confirmation_count = 0
 
-	for _, session in signals.groupby(signals["timestamp"].dt.date, sort=True):
-		session = session.sort_values("timestamp")
-		position = 0
-		position_entry_price = None
-		recent_signals = []
-		closed_for_day = False
+	for _, row in signals.sort_values("timestamp").iterrows():
+		signal = bool(row["signal_bool"])
+		confirmation_count = min(confirmation_count + 1, 3) if signal == previous_signal else 1
+		previous_signal = signal
+		target_position = quantity if signal else -quantity
+		if target_position == position:
+			continue
+		if position and confirmation_count < 3:
+			continue
 
-		for _, row in session.iterrows():
-			timestamp = row["timestamp"]
-			if timestamp.time() < entry_time:
-				continue
-
-			if timestamp.time() >= exit_time:
-				if position:
-					order_number += 1
-					orders.append({
-						"order_no": order_number,
-						"symbol": symbol,
-						"timestamp": timestamp,
-						"order_side": "SELL" if position > 0 else "BUY",
-						"quantity": abs(position),
-						"price": float(row["minute_close"]),
-						"entry_price": position_entry_price,
-						"exit_price": float(row["minute_close"]),
-						"net_p&l": (float(row["minute_close"]) - position_entry_price) * (1 if position > 0 else -1) * abs(position),
-						"signal": "UP" if bool(row["signal_bool"]) else "DOWN",
-						"confirmation_count": 0,
-						"position_before": position,
-						"position_after": 0,
-						"reason": "end_of_day",
-					})
-					position = 0
-					position_entry_price = None
-				closed_for_day = True
-				break
-
-			recent_signals.append(bool(row["signal_bool"]))
-			if len(recent_signals) > 3:
-				recent_signals.pop(0)
-
-			if len(recent_signals) < 3 or not (all(recent_signals) or not any(recent_signals)):
-				continue
-
-			target_position = quantity if recent_signals[-1] else -quantity
-			if target_position == position:
-				continue
-
-			position_before = position
-			order_delta = target_position - position
-			order_number += 1
-			orders.append({
-				"order_no": order_number,
-				"symbol": symbol,
-				"timestamp": timestamp,
-				"order_side": "BUY" if order_delta > 0 else "SELL",
-				"quantity": abs(order_delta),
-				"price": float(row["minute_close"]),
-				"entry_price": position_entry_price if position_before else float(row["minute_close"]),
-				"exit_price": float(row["minute_close"]) if position_before else None,
-				"net_p&l": (float(row["minute_close"]) - position_entry_price) * (1 if position_before > 0 else -1) * abs(position_before) if position_before else None,
-				"signal": "UP" if target_position > 0 else "DOWN",
-				"confirmation_count": 3,
-				"position_before": position_before,
-				"position_after": target_position,
-				"reason": "entry" if position_before == 0 else "reversal",
-			})
-			position = target_position
-			position_entry_price = float(row["minute_close"])
-
-		if position and not closed_for_day:
-			eligible = session[session["timestamp"].dt.time < exit_time]
-			if not eligible.empty:
-				last = eligible.iloc[-1]
-				order_number += 1
-				orders.append({
-					"order_no": order_number,
-					"symbol": symbol,
-					"timestamp": last["timestamp"],
-					"order_side": "SELL" if position > 0 else "BUY",
-					"quantity": abs(position),
-					"price": float(last["minute_close"]),
-					"entry_price": position_entry_price,
-					"exit_price": float(last["minute_close"]),
-					"net_p&l": (float(last["minute_close"]) - position_entry_price) * (1 if position > 0 else -1) * abs(position),
-					"signal": "UP" if bool(last["signal_bool"]) else "DOWN",
-					"confirmation_count": 0,
-					"position_before": position,
-					"position_after": 0,
-					"reason": "last_available_signal",
-				})
+		position_before = position
+		order_delta = target_position - position
+		price = float(row["minute_close"])
+		order_number += 1
+		orders.append({
+			"order_no": order_number,
+			"symbol": symbol,
+			"timestamp": row["timestamp"],
+			"order_side": "BUY" if order_delta > 0 else "SELL",
+			"quantity": abs(order_delta),
+			"price": price,
+			"entry_price": position_entry_price if position_before else price,
+			"exit_price": price if position_before else None,
+			"net_p&l": (price - position_entry_price) * (1 if position_before > 0 else -1) * abs(position_before) if position_before else None,
+			"signal": "UP" if target_position > 0 else "DOWN",
+			"confirmation_count": confirmation_count,
+			"position_before": position_before,
+			"position_after": target_position,
+			"reason": "entry" if position_before == 0 else "reversal",
+		})
+		position = target_position
+		position_entry_price = price
 
 	return pd.DataFrame(orders, columns=columns)
 
 
 def main():
-	parser = argparse.ArgumentParser(description="Export SuperTrend signals or simulated order events.")
+	parser = argparse.ArgumentParser(description="Export SuperTrend signals or continuous simulated order events (no daily square-off).")
 	parser.add_argument("--symbol", help="NSE trading symbol, for example LLOYDSME")
 	parser.add_argument("--from-date", type=dt.date.fromisoformat)
 	parser.add_argument("--to-date", type=dt.date.fromisoformat)
@@ -326,8 +272,6 @@ def main():
 	parser.add_argument("--signals-csv", type=Path, help="Build order events from an existing signal CSV")
 	parser.add_argument("--orders-output", type=Path, help="Order CSV output path (default: backtest.orders.csv)")
 	parser.add_argument("--quantity", type=int, default=1, help="Target position size per direction")
-	parser.add_argument("--entry-time", default="09:15")
-	parser.add_argument("--exit-time", default="15:10")
 	parser.add_argument("--refresh-token", action="store_true", help="Prompt for and replace the cached Zerodha enctoken")
 	args = parser.parse_args()
 
@@ -339,8 +283,6 @@ def main():
 			orders = build_order_frame(
 				signals,
 				quantity=args.quantity,
-				entry_time=pd.Timestamp(args.entry_time).time(),
-				exit_time=pd.Timestamp(args.exit_time).time(),
 				symbol=args.symbol or "",
 			)
 		except ValueError as error:
@@ -348,7 +290,7 @@ def main():
 		orders_output = args.orders_output or Path("backtest.orders.csv")
 		orders.to_csv(orders_output, index=False)
 		print(f"Orders exported: {len(orders)}")
-		print(f"Net P&L (before brokerage and taxes): {orders['net_p&l'].sum():.2f}")
+		print(f"Realized net P&L (excludes open position, brokerage and taxes): {orders['net_p&l'].sum():.2f}")
 		print(f"Order CSV saved: {orders_output}")
 		return
 
@@ -364,8 +306,6 @@ def main():
 	orders = build_order_frame(
 		signals,
 		quantity=args.quantity,
-		entry_time=pd.Timestamp(args.entry_time).time(),
-		exit_time=pd.Timestamp(args.exit_time).time(),
 		symbol=args.symbol,
 	)
 	orders_output = args.orders_output or Path("backtest.orders.csv")
@@ -373,7 +313,7 @@ def main():
 	print(f"Minute candles exported: {len(signals)}")
 	print(f"Signal CSV saved: {output}")
 	print(f"Orders exported: {len(orders)}")
-	print(f"Net P&L (before brokerage and taxes): {orders['net_p&l'].sum():.2f}")
+	print(f"Realized net P&L (excludes open position, brokerage and taxes): {orders['net_p&l'].sum():.2f}")
 	print(f"Order CSV saved: {orders_output}")
 
 
