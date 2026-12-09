@@ -90,6 +90,9 @@ class Equity:
             if _state.data1["stock"]["superTrend"] == "73":
                 length = 7
                 factory = 3
+            elif _state.data1["stock"]["superTrend"] == "12":
+                length = 1
+                factory = 2
 
             trendInfo = _state.kiteNew.SuperTrend(history, length, factory)
             self.last_trend_df = trendInfo
@@ -151,7 +154,7 @@ class Equity:
         planned = int(_state.data1["common"]["plannedQuantity"] or 1)
         avail_qty = int(_state.data1["common"]["availableQuantity"] or 0)
 
-        atr_col = "ATR_10"
+        atr_col = "ATR_1" if _state.data1["stock"]["superTrend"] == "12" else "ATR_10"
         atr_value = None
         if atr_col in trend_df.columns:
             try:

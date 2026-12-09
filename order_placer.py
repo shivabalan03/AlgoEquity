@@ -151,6 +151,9 @@ def place_order_market(kite, data1, positions_callback, transactionType, additio
             print(f"Market order placed. ID: {order_id}")
         except Exception as e:
             print(f"Market order placement error: {e}")
+            response = getattr(e, "response", None)
+            if response is not None:
+                print("Zerodha response:", response.text)
             data1["common"]["message"] = "Market order placement failed"
             return None
 

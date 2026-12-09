@@ -1,5 +1,6 @@
 import csv
 import io
+import time
 import datetime as dt
 from typing import Any, Dict, List, Optional
 
@@ -26,6 +27,7 @@ class KiteApp:
         if not enctoken:
             raise ValueError("enctoken is required")
         self.enctoken = enctoken
+        self._instrument_csv: Dict[str, Any] = {}
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -52,6 +54,12 @@ class KiteApp:
     def positions(self) -> Dict[str, Any]:
         data = self._request("GET", "/portfolio/positions")
         return data or {"day": [], "net": []}
+
+    def quote(self, instruments: list[str]) -> Dict[str, Any]:
+        data = self._request("GET", "/quote", params={"i": instruments})
+        if not isinstance(data, dict):
+            raise RuntimeError("Kite returned an invalid quote response")
+        return data
 
     def historical_data(
         self,
@@ -89,7 +97,10 @@ class KiteApp:
             )
         return rows
 
-    def instruments(self, exchange: str, tradingsymbol: str) -> List[Dict[str, Any]]:
+    def _instruments_csv(self, exchange: str) -> str:
+        cached = self._instrument_csv.get(exchange)
+        if cached and time.time() - cached[0] < 600:
+            return cached[1]
         # With enctoken auth, OMS endpoint is reliable. Keep API fallback for compatibility.
         urls = [
             f"{self._OMS_BASE}/instruments/{exchange}",
@@ -114,7 +125,11 @@ class KiteApp:
                 raise last_error
             raise RuntimeError("Unable to fetch instruments list")
 
-        reader = csv.DictReader(io.StringIO(csv_text))
+        self._instrument_csv[exchange] = (time.time(), csv_text)
+        return csv_text
+
+    def instruments(self, exchange: str, tradingsymbol: str) -> List[Dict[str, Any]]:
+        reader = csv.DictReader(io.StringIO(self._instruments_csv(exchange)))
         result = []
         for row in reader:
             if row.get("tradingsymbol") == tradingsymbol and row.get("exchange") == exchange:
